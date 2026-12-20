@@ -126,6 +126,13 @@ class MineGuardDatasetManager:
                 "path": str(self.scenarios_dir / "real_mining" / "night" / "night_vision_demo.mp4"),
                 "condition": "NIGHT",
                 "has_gt": False
+            },
+            "real_fog_user": {
+                "group": "Real Mining Testing",
+                "label": "Real Mining: Dense Fog Haul Video (video_fog.mp4)",
+                "path": str(self.scenarios_dir / "real_mining" / "light_fog" / "video_fog.mp4"),
+                "condition": "MEDIUM_FOG",
+                "has_gt": False
             }
         }
         return scenarios
