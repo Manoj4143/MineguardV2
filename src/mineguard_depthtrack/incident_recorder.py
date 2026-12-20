@@ -332,3 +332,51 @@ class AutomaticIncidentRecorder:
                     d["metadata"] = {}
                 results.append(d)
             return results
+
+    def clear_history(self) -> Dict[str, Any]:
+        """Clears all incident history from memory, SQLite, and stored media directories."""
+        import shutil
+        with self._lock:
+            self.active_recordings.clear()
+            self._last_trigger_times.clear()
+
+            # Drain any pending encoding jobs so old incidents aren't written after reset
+            while True:
+                try:
+                    self._record_queue.get_nowait()
+                    self._record_queue.task_done()
+                except queue.Empty:
+                    break
+
+            conn = self._get_connection()
+            cur = conn.cursor()
+            cur.execute("SELECT COUNT(*) FROM incidents")
+            removed_records = cur.fetchone()[0]
+            cur.execute("DELETE FROM incidents")
+            conn.commit()
+            self._close_conn(conn)
+
+            removed_items = 0
+            db_resolved = Path(self.db_path).resolve() if self.db_path != ":memory:" else None
+            if self.storage_dir.exists():
+                for child in list(self.storage_dir.iterdir()):
+                    # Never delete the active SQLite database file or its sidecar WAL/SHM files
+                    if db_resolved is not None and child.resolve() == db_resolved:
+                        continue
+                    if child.name.startswith("incidents.db"):
+                        continue
+                    try:
+                        if child.is_dir():
+                            shutil.rmtree(child)
+                            removed_items += 1
+                        elif child.is_file() or child.is_symlink():
+                            child.unlink()
+                            removed_items += 1
+                    except Exception:
+                        pass
+
+            return {
+                "success": True,
+                "removed_records": removed_records,
+                "removed_items": removed_items,
+            }

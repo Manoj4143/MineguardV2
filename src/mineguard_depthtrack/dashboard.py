@@ -72,7 +72,7 @@ if "real_mine_truck" in AVAILABLE_VIDEOS:
     AVAILABLE_VIDEOS["mine_truck"] = AVAILABLE_VIDEOS["real_mine_truck"]
 
 # Global Controller State
-DEFAULT_SOURCE = "real_mine_truck" if "real_mine_truck" in AVAILABLE_VIDEOS else "mine_clear"
+DEFAULT_SOURCE = "real_fog_user" if "real_fog_user" in AVAILABLE_VIDEOS else ("real_mine_truck" if "real_mine_truck" in AVAILABLE_VIDEOS else "mine_clear")
 current_source_key = DEFAULT_SOURCE
 current_source_path = AVAILABLE_VIDEOS[DEFAULT_SOURCE]
 
@@ -257,7 +257,8 @@ HTML_DASHBOARD = """<!DOCTYPE html>
         <label style="font-size: 13px; color: var(--text-dim);">Video Source:</label>
         <select id="source-select" onchange="changeVideoSource()">
             <optgroup label="Real Mining Testing (Group B)">
-                <option value="real_mine_truck" selected>Real Mining: Main Haul Truck Road</option>
+                <option value="real_fog_user" selected>Real Mining: Foggy Haul Road (video_fog.mp4)</option>
+                <option value="real_mine_truck">Real Mining: Main Haul Truck Road</option>
                 <option value="real_clear_clean">Real Mining: Clear Haul Road (GT Baseline)</option>
                 <option value="real_light_fog">Real Mining: Light Fog Road (Koschmieder beta=0.35)</option>
                 <option value="real_medium_fog">Real Mining: Medium Fog Road (Koschmieder beta=0.75)</option>
@@ -275,6 +276,19 @@ HTML_DASHBOARD = """<!DOCTYPE html>
         </select>
         <button onclick="document.getElementById('video-upload').click()" class="upload-btn">+ Upload Custom Video (.mp4)</button>
         <input type="file" id="video-upload" accept="video/mp4,video/*" style="display: none;" onchange="uploadCustomVideo(this)">
+
+        <button id="live-camera-btn" onclick="toggleLiveCamera()" style="display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; font-size: 13px; font-weight: 600; color: #f0f6fc; background: rgba(88, 166, 255, 0.16); border: 1px solid rgba(88, 166, 255, 0.5); border-radius: 6px; cursor: pointer;">
+            <span id="live-cam-icon">📷</span>
+            <span id="live-cam-label">Live Camera</span>
+        </button>
+
+        <div id="live-fog-controls" style="display: none; align-items: center; gap: 6px; padding: 4px 10px; background: rgba(13, 17, 23, 0.85); border: 1px solid var(--border); border-radius: 6px;">
+            <span style="font-size: 12px; color: var(--text-dim);">Fog:</span>
+            <button type="button" class="fog-btn" data-fog="none" onclick="setLiveFog('none')" style="padding: 4px 8px; font-size: 11px; font-weight: 600; border-radius: 4px; cursor: pointer; background: rgba(63,185,80,0.22); border: 1px solid #3fb950; color: #f0f6fc;">Clear</button>
+            <button type="button" class="fog-btn" data-fog="light" onclick="setLiveFog('light')" style="padding: 4px 8px; font-size: 11px; font-weight: 600; border-radius: 4px; cursor: pointer; background: transparent; border: 1px solid var(--border); color: var(--text-dim);">Little</button>
+            <button type="button" class="fog-btn" data-fog="medium" onclick="setLiveFog('medium')" style="padding: 4px 8px; font-size: 11px; font-weight: 600; border-radius: 4px; cursor: pointer; background: transparent; border: 1px solid var(--border); color: var(--text-dim);">Medium</button>
+            <button type="button" class="fog-btn" data-fog="dense" onclick="setLiveFog('dense')" style="padding: 4px 8px; font-size: 11px; font-weight: 600; border-radius: 4px; cursor: pointer; background: transparent; border: 1px solid var(--border); color: var(--text-dim);">Dense</button>
+        </div>
 
         <label style="font-size: 13px; color: var(--text-dim); margin-left: 12px;">Active Engine:</label>
         <select id="engine-select" onchange="changeEngine()">
@@ -299,8 +313,11 @@ HTML_DASHBOARD = """<!DOCTYPE html>
     <div class="dashboard-grid">
         <div class="card">
             <div class="card-title">
-                <span>Live AI Vision & Safety Stream (Expanded Field of View)</span>
-                <span style="font-size: 11px; color: var(--safe-green); font-weight: normal;">MONOCULAR DEPTH FUSED</span>
+                <span>Live AI Vision & 3D Bird's-Eye View (BEV) Stream</span>
+                <div style="display: flex; align-items: center; gap: 10px;">
+                    <span style="font-size: 11px; color: var(--safe-green); font-weight: normal;">DUAL-PANE 3D POINT CLOUD FUSED</span>
+                    <button onclick="openDifferencePreview()" style="padding: 4px 10px; font-size: 11px; font-weight: 600; color: #58a6ff; background: rgba(88, 166, 255, 0.14); border: 1px solid rgba(88, 166, 255, 0.45); border-radius: 6px; cursor: pointer; text-transform: none; letter-spacing: 0;">Preview Difference</button>
+                </div>
             </div>
             <div class="video-container">
                 <img id="stream-img" src="/stream.mjpg" alt="MineGuard Live AI Feed">
@@ -354,73 +371,6 @@ HTML_DASHBOARD = """<!DOCTYPE html>
         </div>
     </div>
 
-    <!-- FEATURE 2: MINE ROAD CONDITION INTELLIGENCE -->
-    <section class="feature-section" id="section-road-intelligence">
-        <div class="section-header">
-            <div>
-                <div class="section-title">
-                    <span>MINE ROAD CONDITION INTELLIGENCE</span>
-                    <span class="tier-badge" id="road-model-badge" style="background: rgba(88,166,255,0.2); color: var(--accent-blue);">CORRIDOR TEXTURE ANALYZER</span>
-                </div>
-                <div class="section-subtitle">Traversable Corridor Segmentation, Potholes, Rocks, Loose Debris, Water & Road Edge Analysis</div>
-            </div>
-            <div id="road-model-status-text" style="font-size: 12px; color: var(--text-dim);">Status: Honest readiness reporting</div>
-        </div>
-
-        <div class="summary-card-row">
-            <div class="stat-box">
-                <div class="stat-label">Active Hazards</div>
-                <div class="stat-val" id="road-active-hazards" style="color: var(--caution-yellow);">0</div>
-            </div>
-            <div class="stat-box">
-                <div class="stat-label">Critical / Blockages</div>
-                <div class="stat-val" id="road-critical-hazards" style="color: var(--hazard-red);">0</div>
-            </div>
-            <div class="stat-box">
-                <div class="stat-label">Resolved Hazards</div>
-                <div class="stat-val" id="road-resolved-hazards" style="color: var(--safe-green);">0</div>
-            </div>
-            <div class="stat-box">
-                <div class="stat-label">Total Logged</div>
-                <div class="stat-val" id="road-total-hazards">0</div>
-            </div>
-            <div class="stat-box">
-                <div class="stat-label">Corridor Status</div>
-                <div class="stat-val" id="road-corridor-status" style="font-size: 15px; color: var(--safe-green);">CLEAR</div>
-            </div>
-        </div>
-
-        <div class="evidence-preview-container">
-            <div style="flex: 2;">
-                <div class="card-title">Tracked Road Surface Hazards & Corridors</div>
-                <table>
-                    <thead>
-                        <tr>
-                            <th>Hazard ID</th>
-                            <th>Category</th>
-                            <th>Severity</th>
-                            <th>Confidence</th>
-                            <th>Status</th>
-                            <th>Reported By</th>
-                            <th>Actions</th>
-                        </tr>
-                    </thead>
-                    <tbody id="road-hazards-tbody">
-                        <tr><td colspan="7" style="text-align: center; color: var(--safe-green);">Road traversable corridor is clear of surface hazards</td></tr>
-                    </tbody>
-                </table>
-            </div>
-            <div style="flex: 1;">
-                <div class="card-title">Evidence Snapshot Viewer</div>
-                <div class="evidence-img-box">
-                    <img id="evidence-preview-img" src="" alt="Select hazard to view evidence" style="display: none;">
-                    <span id="evidence-placeholder" style="font-size: 12px; color: var(--text-dim);">No hazard selected</span>
-                </div>
-                <div id="evidence-caption" style="font-size: 12px; color: var(--text-dim); margin-top: 6px;"></div>
-            </div>
-        </div>
-    </section>
-
     <!-- FEATURE 1: AUTOMATIC INCIDENT RECORDER -->
     <section class="feature-section" id="section-incident-recorder">
         <div class="section-header">
@@ -431,7 +381,10 @@ HTML_DASHBOARD = """<!DOCTYPE html>
                 </div>
                 <div class="section-subtitle">Automated Triggering on Collision Risks, Hard Near-Misses, Instantaneous Evidence Snapshots & Audit Vault</div>
             </div>
-            <div style="font-size: 12px; color: var(--text-dim);" id="recorder-disk-status">Storage: data/incidents</div>
+            <div style="display: flex; align-items: center; gap: 12px;">
+                <div style="font-size: 12px; color: var(--text-dim);" id="recorder-disk-status">Storage: data/incidents</div>
+                <button onclick="resetIncidentHistory()" style="padding: 6px 12px; font-size: 12px; font-weight: 600; color: #ff7b72; background: rgba(248, 81, 73, 0.12); border: 1px solid rgba(248, 81, 73, 0.45); border-radius: 6px; cursor: pointer;">Reset History</button>
+            </div>
         </div>
 
         <div class="summary-card-row">
@@ -476,6 +429,54 @@ HTML_DASHBOARD = """<!DOCTYPE html>
             </tbody>
         </table>
     </section>
+
+    <!-- Before / After Difference Preview Modal -->
+    <div class="modal-overlay" id="diff-preview-modal">
+        <div class="modal-content" style="max-width: 1320px; width: 96%;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+                <div style="display: flex; align-items: center; gap: 10px;">
+                    <h3 style="font-size: 16px;">Fog Clearance & Enhancement Difference Preview</h3>
+                    <span id="diff-mode-badge" class="tier-badge badge-SAFE" style="font-size: 11px;">DCP + CLAHE</span>
+                </div>
+                <button onclick="closeDifferencePreview()" style="padding: 4px 10px; cursor: pointer;">Close ✕</button>
+            </div>
+            <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 12px;">
+                <div class="stat-box" style="padding: 8px 12px;">
+                    <div class="stat-label">Contrast (RMS) Gain</div>
+                    <div class="stat-val" id="diff-contrast-stat" style="font-size: 15px;">--</div>
+                </div>
+                <div class="stat-box" style="padding: 8px 12px;">
+                    <div class="stat-label">Edge Sharpness Gain</div>
+                    <div class="stat-val" id="diff-sharpness-stat" style="font-size: 15px;">--</div>
+                </div>
+                <div class="stat-box" style="padding: 8px 12px;">
+                    <div class="stat-label">Mean Pixel Enhancement Δ</div>
+                    <div class="stat-val" id="diff-delta-stat" style="font-size: 15px;">--</div>
+                </div>
+            </div>
+            <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px;">
+                <div>
+                    <div style="font-size: 12px; color: var(--text-dim); margin-bottom: 6px; font-weight: 600;">BEFORE — Original Raw Frame</div>
+                    <div style="background: #000; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; display: flex; justify-content: center; align-items: center; min-height: 260px;">
+                        <img id="diff-raw-img" src="" alt="Original Frame" style="width: 100%; height: auto; object-fit: contain;">
+                    </div>
+                </div>
+                <div>
+                    <div style="font-size: 12px; color: var(--safe-green); margin-bottom: 6px; font-weight: 600;">AFTER — Strong Fog Cleared (DCP + CLAHE)</div>
+                    <div style="background: #000; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; display: flex; justify-content: center; align-items: center; min-height: 260px;">
+                        <img id="diff-enhanced-img" src="" alt="Enhanced Frame" style="width: 100%; height: auto; object-fit: contain;">
+                    </div>
+                </div>
+                <div>
+                    <div style="font-size: 12px; color: #f0883e; margin-bottom: 6px; font-weight: 600;">DIFFERENCE HEATMAP (3× Amplified)</div>
+                    <div style="background: #000; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; display: flex; justify-content: center; align-items: center; min-height: 260px;">
+                        <img id="diff-heatmap-img" src="" alt="Difference Heatmap" style="width: 100%; height: auto; object-fit: contain;">
+                    </div>
+                </div>
+            </div>
+            <div id="diff-preview-meta" style="font-size: 12px; color: var(--text-dim); margin-top: 10px;">Live comparison refreshes while open. Brighter areas in the heatmap show stronger haze removal and edge recovery.</div>
+        </div>
+    </div>
 
     <!-- Incident Snapshot Modal -->
     <div class="modal-overlay" id="snapshot-modal">
@@ -561,70 +562,6 @@ HTML_DASHBOARD = """<!DOCTYPE html>
             }
         }
 
-        // Feature 2: Road Condition Poller
-        async function updateRoadHazards() {
-            try {
-                const [summaryRes, hazardsRes] = await Promise.all([
-                    fetch('/api/road/summary?t=' + Date.now()),
-                    fetch('/api/road/hazards?t=' + Date.now())
-                ]);
-
-                if (summaryRes.ok) {
-                    const s = await summaryRes.json();
-                    document.getElementById('road-active-hazards').innerText = s.active_hazards;
-                    document.getElementById('road-critical-hazards').innerText = s.critical_hazards;
-                    document.getElementById('road-resolved-hazards').innerText = s.resolved_hazards;
-                    document.getElementById('road-total-hazards').innerText = s.total_hazards_logged;
-                    document.getElementById('road-model-status-text').innerText = s.model_status;
-                }
-
-                if (hazardsRes.ok) {
-                    const hazards = await hazardsRes.json();
-                    const tbody = document.getElementById('road-hazards-tbody');
-                    if (!hazards || hazards.length === 0) {
-                        tbody.innerHTML = '<tr><td colspan="7" style="text-align: center; color: var(--safe-green);">Road traversable corridor is clear of surface hazards</td></tr>';
-                    } else {
-                        let html = '';
-                        for (const h of hazards) {
-                            const sevClass = h.severity === 'CRITICAL' ? 'badge-CRITICAL' : 'badge-CAUTION';
-                            const evParam = encodeURIComponent(h.evidence_image_path || '');
-                            html += `<tr>
-                                <td><b>${h.hazard_id}</b></td>
-                                <td>${h.category}</td>
-                                <td><span class="tier-badge ${sevClass}">${h.severity}</span></td>
-                                <td>${(h.confidence * 100).toFixed(0)}%</td>
-                                <td>${h.status}</td>
-                                <td>${h.source_vehicle_id}</td>
-                                <td><button onclick="previewEvidence('${h.hazard_id}', '${evParam}', '${h.category}')" style="padding: 4px 8px; font-size: 11px;">View Snapshot</button></td>
-                            </tr>`;
-                        }
-                        tbody.innerHTML = html;
-                    }
-                }
-            } catch (e) {
-                console.error("Road intelligence error:", e);
-            }
-        }
-
-        function previewEvidence(id, encodedPath, category) {
-            const path = decodeURIComponent(encodedPath);
-            const img = document.getElementById('evidence-preview-img');
-            const placeholder = document.getElementById('evidence-placeholder');
-            const caption = document.getElementById('evidence-caption');
-
-            if (!path || path === 'None' || path === 'null') {
-                img.style.display = 'none';
-                placeholder.style.display = 'block';
-                placeholder.innerText = 'No evidence image stored for ' + id;
-                caption.innerText = '';
-            } else {
-                img.src = '/api/road/evidence?path=' + encodeURIComponent(path);
-                img.style.display = 'block';
-                placeholder.style.display = 'none';
-                caption.innerText = `${id} — ${category}`;
-            }
-        }
-
         // Feature 1: Automatic Incident Recorder Poller
         async function updateIncidents() {
             try {
@@ -691,10 +628,150 @@ HTML_DASHBOARD = """<!DOCTYPE html>
             document.getElementById('snapshot-modal').style.display = 'none';
         }
 
+        let diffPreviewTimer = null;
+
+        async function refreshDifferencePreview() {
+            const ts = Date.now();
+            document.getElementById('diff-raw-img').src = '/api/preview/raw?t=' + ts;
+            document.getElementById('diff-enhanced-img').src = '/api/preview/enhanced?t=' + ts;
+            document.getElementById('diff-heatmap-img').src = '/api/preview/diff?t=' + ts;
+            const mode = document.getElementById('metric-mode').innerText || '--';
+            const fog = document.getElementById('metric-fog').innerText || '--';
+            document.getElementById('diff-mode-badge').innerText = mode + ' + DCP';
+            try {
+                const res = await fetch('/api/preview/stats?t=' + ts);
+                if (res.ok) {
+                    const m = await res.json();
+                    if (m.available) {
+                        const cSign = m.contrast_gain_pct >= 0 ? '+' : '';
+                        const sSign = m.sharpness_gain_pct >= 0 ? '+' : '';
+                        document.getElementById('diff-contrast-stat').innerText = `${m.contrast_before} → ${m.contrast_after} (${cSign}${m.contrast_gain_pct}%)`;
+                        document.getElementById('diff-sharpness-stat').innerText = `${m.sharpness_before} → ${m.sharpness_after} (${sSign}${m.sharpness_gain_pct}%)`;
+                        document.getElementById('diff-delta-stat').innerText = `${m.mean_pixel_delta} / 255`;
+                    }
+                }
+            } catch (e) {
+                console.error("Preview stats error:", e);
+            }
+            document.getElementById('diff-preview-meta').innerHTML =
+                `<b>Active Mode:</b> ${mode} &nbsp;|&nbsp; <b>Condition:</b> ${fog} &nbsp;|&nbsp; <b>Enhancement:</b> Dark Channel Prior (DCP) dehazing + LAB CLAHE + contrast stretch + unsharp mask.`;
+        }
+
+        function openDifferencePreview() {
+            document.getElementById('diff-preview-modal').style.display = 'flex';
+            refreshDifferencePreview();
+            if (diffPreviewTimer) clearInterval(diffPreviewTimer);
+            diffPreviewTimer = setInterval(refreshDifferencePreview, 600);
+        }
+
+        function closeDifferencePreview() {
+            if (diffPreviewTimer) {
+                clearInterval(diffPreviewTimer);
+                diffPreviewTimer = null;
+            }
+            document.getElementById('diff-raw-img').src = '';
+            document.getElementById('diff-enhanced-img').src = '';
+            document.getElementById('diff-heatmap-img').src = '';
+            document.getElementById('diff-preview-modal').style.display = 'none';
+        }
+
+        async function resetIncidentHistory() {
+            if (!confirm("Clear all Automatic Incident Recorder history, logs, and saved snapshots/videos?")) return;
+            try {
+                const res = await fetch('/api/incidents/reset', { method: 'POST' });
+                if (res.ok) {
+                    closeSnapshotModal();
+                    await updateIncidents();
+                } else {
+                    alert('Failed to reset incident history.');
+                }
+            } catch (err) {
+                console.error("Reset incident history error:", err);
+                alert('Error resetting incident history.');
+            }
+        }
+
+        let isLiveCameraActive = false;
+
+        function updateLiveCameraUI(active) {
+            isLiveCameraActive = active;
+            const btn = document.getElementById('live-camera-btn');
+            const label = document.getElementById('live-cam-label');
+            const icon = document.getElementById('live-cam-icon');
+            const fogControls = document.getElementById('live-fog-controls');
+            if (active) {
+                btn.style.background = 'rgba(248, 81, 73, 0.25)';
+                btn.style.borderColor = '#f85149';
+                icon.innerText = '🔴';
+                label.innerText = 'Stop Camera';
+                fogControls.style.display = 'inline-flex';
+            } else {
+                btn.style.background = 'rgba(88, 166, 255, 0.16)';
+                btn.style.borderColor = 'rgba(88, 166, 255, 0.5)';
+                icon.innerText = '📷';
+                label.innerText = 'Live Camera';
+                fogControls.style.display = 'none';
+            }
+        }
+
+        function highlightFogButton(level) {
+            const buttons = document.querySelectorAll('.fog-btn');
+            const activeColors = {
+                none: ['rgba(63,185,80,0.22)', '#3fb950'],
+                light: ['rgba(88,166,255,0.25)', '#58a6ff'],
+                medium: ['rgba(210,153,34,0.28)', '#d29922'],
+                dense: ['rgba(248,81,73,0.30)', '#f85149']
+            };
+            buttons.forEach(b => {
+                if (b.dataset.fog === level) {
+                    const [bg, border] = activeColors[level] || activeColors.none;
+                    b.style.background = bg;
+                    b.style.borderColor = border;
+                    b.style.color = '#f0f6fc';
+                } else {
+                    b.style.background = 'transparent';
+                    b.style.borderColor = 'var(--border)';
+                    b.style.color = 'var(--text-dim)';
+                }
+            });
+        }
+
+        async function toggleLiveCamera() {
+            if (!isLiveCameraActive) {
+                const res = await fetch('/api/set_source?source=live_camera');
+                const data = await res.json();
+                if (data.success) {
+                    updateLiveCameraUI(true);
+                    highlightFogButton('none');
+                    document.getElementById('upload-status').innerText = 'Live Camera Active (select Fog level)';
+                } else {
+                    document.getElementById('upload-status').innerText = 'Failed to open live camera';
+                }
+            } else {
+                const select = document.getElementById('source-select');
+                await fetch('/api/set_source?source=' + encodeURIComponent(select.value));
+                updateLiveCameraUI(false);
+                highlightFogButton('none');
+                document.getElementById('upload-status').innerText = 'Switched to: ' + select.options[select.selectedIndex].text;
+            }
+        }
+
+        async function setLiveFog(level) {
+            const res = await fetch('/api/set_live_fog?level=' + encodeURIComponent(level));
+            if (res.ok) {
+                const data = await res.json();
+                highlightFogButton(data.level);
+                const labels = { none: 'Clear (Off)', light: 'Little Fog', medium: 'Medium Fog', dense: 'Dense Fog' };
+                document.getElementById('upload-status').innerText = 'Live Camera Fog: ' + (labels[data.level] || data.level);
+            }
+        }
+
         async function changeVideoSource() {
             const select = document.getElementById('source-select');
             const val = select.value;
             await fetch('/api/set_source?source=' + encodeURIComponent(val));
+            updateLiveCameraUI(false);
+            highlightFogButton('none');
             document.getElementById('upload-status').innerText = 'Switched to: ' + select.options[select.selectedIndex].text;
         }
 
@@ -752,12 +829,9 @@ HTML_DASHBOARD = """<!DOCTYPE html>
             xhr.send(file);
         }
 
-        // Pollers: Live stream 400ms, Road 2500ms, Incidents 3500ms
+        // Pollers: Live stream 400ms, Incidents 3500ms
         updateTelemetry();
         setInterval(updateTelemetry, 400);
-
-        updateRoadHazards();
-        setInterval(updateRoadHazards, 2500);
 
         updateIncidents();
         setInterval(updateIncidents, 3500);
@@ -825,37 +899,6 @@ class DashboardHTTPRequestHandler(BaseHTTPRequestHandler):
             self.end_headers()
             data = adapter.fleet_manager.get_shared_hazards() if adapter and hasattr(adapter, "fleet_manager") else []
             self.wfile.write(json.dumps(data).encode("utf-8"))
-
-        # --- FEATURE 2: ROAD CONDITION INTELLIGENCE ENDPOINTS ---
-        elif parsed.path == "/api/road/summary":
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Access-Control-Allow-Origin", "*")
-            self.end_headers()
-            data = adapter.road_intelligence.get_summary() if adapter and hasattr(adapter, "road_intelligence") else {}
-            self.wfile.write(json.dumps(data).encode("utf-8"))
-
-        elif parsed.path == "/api/road/hazards":
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Access-Control-Allow-Origin", "*")
-            self.end_headers()
-            data = adapter.road_intelligence.get_all_hazards() if adapter and hasattr(adapter, "road_intelligence") else []
-            self.wfile.write(json.dumps(data).encode("utf-8"))
-
-        elif parsed.path == "/api/road/evidence":
-            query = urllib.parse.parse_qs(parsed.query)
-            ev_path = query.get("path", [""])[0]
-            target_p = Path(ev_path)
-            if target_p.exists() and target_p.is_file():
-                self.send_response(200)
-                self.send_header("Content-Type", "image/jpeg")
-                self.end_headers()
-                with open(target_p, "rb") as f:
-                    self.wfile.write(f.read())
-            else:
-                self.send_response(404)
-                self.end_headers()
 
         # --- FEATURE 1: AUTOMATIC INCIDENT RECORDER ENDPOINTS ---
         elif parsed.path == "/api/incidents/summary":
@@ -940,7 +983,13 @@ class DashboardHTTPRequestHandler(BaseHTTPRequestHandler):
             global current_source_key, current_source_path
 
             success = False
-            if src_key in AVAILABLE_VIDEOS:
+            if src_key == "live_camera":
+                current_source_key = "live_camera"
+                current_source_path = "camera:0"
+                if worker is not None:
+                    worker.switch_source(current_source_path)
+                success = True
+            elif src_key in AVAILABLE_VIDEOS:
                 current_source_key = src_key
                 current_source_path = AVAILABLE_VIDEOS[src_key]
                 if worker is not None:
@@ -951,6 +1000,16 @@ class DashboardHTTPRequestHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", "application/json")
             self.end_headers()
             self.wfile.write(json.dumps({"success": success, "source": current_source_key}).encode("utf-8"))
+
+        elif parsed.path == "/api/set_live_fog":
+            query = urllib.parse.parse_qs(parsed.query)
+            level = query.get("level", ["none"])[0]
+            applied = worker.set_live_fog(level) if worker is not None else "none"
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.end_headers()
+            self.wfile.write(json.dumps({"success": True, "level": applied}).encode("utf-8"))
 
         elif parsed.path == "/api/set_engine":
             query = urllib.parse.parse_qs(parsed.query)
@@ -972,6 +1031,54 @@ class DashboardHTTPRequestHandler(BaseHTTPRequestHandler):
                 "is_fallback": adapter.is_fallback_active if adapter else True,
                 "error": err_msg
             }).encode("utf-8"))
+
+        elif parsed.path == "/api/preview/raw":
+            img_bytes = adapter.get_preview_frame_jpeg("raw") if adapter and hasattr(adapter, "get_preview_frame_jpeg") else None
+            if img_bytes:
+                self.send_response(200)
+                self.send_header("Content-Type", "image/jpeg")
+                self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
+                self.send_header("Content-Length", str(len(img_bytes)))
+                self.end_headers()
+                self.wfile.write(img_bytes)
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+        elif parsed.path == "/api/preview/enhanced":
+            img_bytes = adapter.get_preview_frame_jpeg("enhanced") if adapter and hasattr(adapter, "get_preview_frame_jpeg") else None
+            if img_bytes:
+                self.send_response(200)
+                self.send_header("Content-Type", "image/jpeg")
+                self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
+                self.send_header("Content-Length", str(len(img_bytes)))
+                self.end_headers()
+                self.wfile.write(img_bytes)
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+        elif parsed.path == "/api/preview/diff":
+            img_bytes = adapter.get_preview_frame_jpeg("diff") if adapter and hasattr(adapter, "get_preview_frame_jpeg") else None
+            if img_bytes:
+                self.send_response(200)
+                self.send_header("Content-Type", "image/jpeg")
+                self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
+                self.send_header("Content-Length", str(len(img_bytes)))
+                self.end_headers()
+                self.wfile.write(img_bytes)
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+        elif parsed.path == "/api/preview/stats":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.end_headers()
+            data = adapter.get_preview_metrics() if adapter and hasattr(adapter, "get_preview_metrics") else {"available": False}
+            self.wfile.write(json.dumps(data).encode("utf-8"))
 
         elif parsed.path == "/stream.mjpg":
             self.send_response(200)
@@ -1005,7 +1112,24 @@ class DashboardHTTPRequestHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         parsed = urllib.parse.urlparse(self.path)
 
-        if parsed.path == "/api/fleet/register":
+        if parsed.path == "/api/incidents/reset":
+            try:
+                if adapter and hasattr(adapter, "incident_recorder"):
+                    result = adapter.incident_recorder.clear_history()
+                else:
+                    result = {"success": False, "error": "Incident recorder module unavailable"}
+                self.send_response(200 if result.get("success") else 500)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
+                self.wfile.write(json.dumps(result).encode("utf-8"))
+            except Exception as e:
+                self.send_response(500)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({"success": False, "error": str(e)}).encode("utf-8"))
+
+        elif parsed.path == "/api/fleet/register":
             content_length = int(self.headers.get("Content-Length", 0))
             body = self.rfile.read(content_length).decode("utf-8")
             try:
@@ -1194,7 +1318,6 @@ def start_dashboard_server(host="0.0.0.0", port=8080):
     print(f"Local Access: http://127.0.0.1:{port}")
     print(f"Active Engine: {adapter.active_engine_name}")
     print("Feature 3: Mine Fleet Coordination [ACTIVE]")
-    print("Feature 2: Mine Road Condition Intelligence [ACTIVE]")
     print("Feature 1: Automatic Incident Recorder [ACTIVE]")
     print("=" * 65 + "\n")
 

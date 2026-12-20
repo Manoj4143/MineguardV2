@@ -9,6 +9,7 @@ model:
   device: cuda                           # cpu | cuda
   track_history: 30                      # max trajectory points retained per track
   vehicle_classes:                       # COCO id -> label
+    0: person
     1: bicycle
     2: car
     3: motorcycle
@@ -19,6 +20,7 @@ distance:
   focal_length_px: 700.0                 # assumed camera focal length (pixels)
   real_vehicle_width_m: 2.0              # fallback width for unknown classes (m)
   vehicle_widths_m:                      # per-class real-world widths (COCO id -> metres)
+    0: 0.5                               # person
     1: 0.6                               # bicycle
     2: 1.8                               # car
     3: 0.8                               # motorcycle

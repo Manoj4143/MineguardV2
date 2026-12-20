@@ -206,8 +206,11 @@ class UnifiedMineGuardPerception:
             detector_input, _ = dehaze_dcp_v5(work_frame)
         elif atmos["fog_condition"] in ("LIGHT_FOG", "MEDIUM_FOG", "DENSE_FOG"):
             pipeline_mode = "FOG_ADAPTIVE"
-            # Fast CLAHE preserves details with minimal latency
-            detector_input, _ = enhance_clahe(work_frame)
+            # Fast, stronger LAB CLAHE improves fog contrast with minimal latency
+            lab = cv2.cvtColor(work_frame, cv2.COLOR_BGR2LAB)
+            l_ch, a_ch, b_ch = cv2.split(lab)
+            l_enh = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8, 8)).apply(l_ch)
+            detector_input = cv2.cvtColor(cv2.merge((l_enh, a_ch, b_ch)), cv2.COLOR_LAB2BGR)
 
         # 3. Object Detection & Tracking (DepthTrack Perception)
         raw_detections = self.detector.detect(detector_input)
@@ -414,7 +417,7 @@ class UnifiedMineGuardPerception:
         mean_lat = float(np.mean(recent_latencies))
         fps = 1000.0 / max(mean_lat, 1e-6)
 
-        # 7. Render Visualization (Single Expanded Live AI Vision Feed, No 3D BEV Panel)
+        # 7. Render Visualization Composite (Left: Live AI Vision, Right: 3D Point-Cloud Bird's-Eye View)
         annotated_frame = work_frame.copy()
         for o in objects_data:
             x1, y1, x2, y2 = o["bbox"]
@@ -424,10 +427,10 @@ class UnifiedMineGuardPerception:
             lbl = f"ID:{o['track_id']} {o['class_name']} {o['distance_m']}m {ttc_str}{h_state}"
             cv2.putText(annotated_frame, lbl, (x1, max(20, y1 - 8)), cv2.FONT_HERSHEY_SIMPLEX, 0.42, o["color_bgr"], 1)
 
-        # Single expanded panel HUD overlay
-        hud_text = f"FPS: {fps:.1f} | Frame: {self.frame_count} | Mode: {pipeline_mode} | Dev: {self.device}"
-        cv2.putText(annotated_frame, hud_text, (10, work_h - 12), cv2.FONT_HERSHEY_SIMPLEX, 0.40, (0, 255, 0), 1)
-        composite = annotated_frame
+        # Assemble composite with 3D Bird's-Eye View (BEV)
+        right_panel = self.renderer.draw_right_panel(depth_norm, tracked, work_w, work_h)
+        composite = self.renderer.compose(annotated_frame, right_panel)
+        self.renderer.add_hud(composite, fps, self.frame_count, self.frame_count, self.device)
 
         telemetry = {
             "system_status": self.system_status,
@@ -448,4 +451,6 @@ class UnifiedMineGuardPerception:
             "objects": objects_data,
             "composite_frame": composite,
             "depth_map": depth_norm,
+            "raw_frame": work_frame,
+            "enhanced_frame": detector_input,
         }

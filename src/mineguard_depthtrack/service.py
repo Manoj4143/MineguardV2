@@ -33,10 +33,9 @@ try:
 except ImportError:
     MineGuardIntegratedSystem = None
 
-# Integrated Feature Modules (Fleet, Road Intelligence, Incident Recorder)
+# Integrated Feature Modules (Fleet, Incident Recorder)
 from mineguard_depthtrack.fleet_manager import FleetManager
 from mineguard_depthtrack.fleet_simulator import FleetSimulator
-from mineguard_depthtrack.road_intelligence import RoadConditionIntelligence
 from mineguard_depthtrack.incident_recorder import AutomaticIncidentRecorder, IncidentEventType
 
 
@@ -54,13 +53,15 @@ class PerceptionAdapter:
         self.is_fallback_active = False
         self.initialization_error = None
         self._init_lock = threading.Lock()
+        self._preview_lock = threading.Lock()
+        self._last_raw_frame: Optional[np.ndarray] = None
+        self._last_enhanced_frame: Optional[np.ndarray] = None
 
         # Modular Advanced Safety Platform Instances
         self.fleet_manager = FleetManager()
         self.fleet_simulator = FleetSimulator(self.fleet_manager)
         self.fleet_simulator.start()
 
-        self.road_intelligence = RoadConditionIntelligence()
         self.incident_recorder = AutomaticIncidentRecorder()
 
         self._initialize_engine(preferred_engine)
@@ -171,6 +172,7 @@ class PerceptionAdapter:
             comp = out["composite_frame"]
             telem = out["telemetry"]
             objs = out.get("objects", [])
+            self._store_preview_frames(out.get("raw_frame", frame), out.get("enhanced_frame", frame))
 
             # Standardize vehicles list for dashboard UI
             vehicles = []
@@ -216,6 +218,7 @@ class PerceptionAdapter:
             # Fallback MineGuardIntegratedSystem
             result = self.engine_instance.process_frame(frame, frame_id=frame_id)
             annotated = result["annotated_frame"]
+            self._store_preview_frames(frame, annotated)
             vehicles = []
             for v in result.get("vehicles", []):
                 vehicles.append({
@@ -267,6 +270,129 @@ class PerceptionAdapter:
             }
             return annotated, normalized_telem
 
+    def _store_preview_frames(self, raw_frame: Optional[np.ndarray], enhanced_frame: Optional[np.ndarray]) -> None:
+        """Stores references to the latest raw and enhanced frames for on-demand difference preview."""
+        lock = getattr(self, "_preview_lock", None)
+        if lock is None:
+            self._last_raw_frame = raw_frame
+            self._last_enhanced_frame = enhanced_frame
+            return
+        with lock:
+            self._last_raw_frame = raw_frame
+            self._last_enhanced_frame = enhanced_frame
+
+    @staticmethod
+    def _enhance_fog_preview(raw_frame: np.ndarray) -> np.ndarray:
+        """Applies strong, on-demand fog clearance (DCP + LAB CLAHE + mild unsharp) for clear visual comparison."""
+        h, w = raw_frame.shape[:2]
+        # Fast downsampled Dark Channel Prior haze removal
+        scale = 0.5
+        sw, sh = max(1, int(w * scale)), max(1, int(h * scale))
+        small = cv2.resize(raw_frame, (sw, sh), interpolation=cv2.INTER_AREA).astype(np.float32) / 255.0
+
+        min_ch = np.min(small, axis=2)
+        kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (11, 11))
+        dark = cv2.erode(min_ch, kernel)
+
+        count = max(1, int(dark.size * 0.002))
+        flat_dark = dark.reshape(-1)
+        flat_img = small.reshape(-1, 3)
+        idx = np.argpartition(flat_dark, -count)[-count:]
+        atm = np.percentile(flat_img[idx], 80, axis=0)
+        atm = np.clip(atm, 0.55, 1.0).astype(np.float32).reshape(1, 1, 3)
+
+        norm = small / np.maximum(atm, 1e-3)
+        norm_dark = cv2.erode(np.min(norm, axis=2), kernel)
+        trans = np.clip(1.0 - 0.88 * norm_dark, 0.22, 1.0)
+        trans = cv2.boxFilter(trans.astype(np.float32), cv2.CV_32F, (9, 9))
+
+        recovered = (small - atm) / trans[:, :, None] + atm
+        recovered = np.clip(recovered, 0.0, 1.0)
+        blended = np.clip((0.88 * recovered + 0.12 * small) * 255.0, 0, 255).astype(np.uint8)
+        dehazed = cv2.resize(blended, (w, h), interpolation=cv2.INTER_LINEAR)
+
+        # Strong LAB CLAHE for road/vehicle contrast recovery
+        lab = cv2.cvtColor(dehazed, cv2.COLOR_BGR2LAB)
+        l_ch, a_ch, b_ch = cv2.split(lab)
+        l_clahe = cv2.createCLAHE(clipLimit=3.5, tileGridSize=(8, 8)).apply(l_ch)
+        # Robust percentile stretch on luminance to remove residual gray veil
+        lo, hi = np.percentile(l_clahe, (1.5, 99.0))
+        if hi > lo + 5:
+            l_stretch = np.clip((l_clahe.astype(np.float32) - lo) * (255.0 / (hi - lo)), 0, 255).astype(np.uint8)
+            l_final = cv2.addWeighted(l_stretch, 0.70, l_clahe, 0.30, 0)
+        else:
+            l_final = l_clahe
+        enhanced = cv2.cvtColor(cv2.merge((l_final, a_ch, b_ch)), cv2.COLOR_LAB2BGR)
+
+        # Subtle unsharp mask for crisp edges
+        blur = cv2.GaussianBlur(enhanced, (0, 0), 1.5)
+        enhanced = cv2.addWeighted(enhanced, 1.35, blur, -0.35, 0)
+        return enhanced
+
+    def _get_preview_pair(self) -> Tuple[Optional[np.ndarray], Optional[np.ndarray]]:
+        """Returns a thread-safe (raw_frame, strongly_enhanced_frame) pair."""
+        lock = getattr(self, "_preview_lock", None)
+        if lock is not None:
+            with lock:
+                raw = getattr(self, "_last_raw_frame", None)
+                if raw is None or not isinstance(raw, np.ndarray) or raw.size == 0:
+                    return None, None
+                raw_copy = raw.copy()
+        else:
+            raw = getattr(self, "_last_raw_frame", None)
+            if raw is None or not isinstance(raw, np.ndarray) or raw.size == 0:
+                return None, None
+            raw_copy = raw.copy()
+        enhanced = self._enhance_fog_preview(raw_copy)
+        return raw_copy, enhanced
+
+    def get_preview_frame_jpeg(self, kind: str = "raw", jpeg_quality: int = 85) -> Optional[bytes]:
+        """Encodes raw, strongly enhanced, or colorized absolute difference heatmap on demand."""
+        raw, enhanced = self._get_preview_pair()
+        if raw is None or enhanced is None:
+            return None
+        if kind == "raw":
+            out = raw
+        elif kind == "enhanced":
+            out = enhanced
+        elif kind == "diff":
+            diff_gray = cv2.cvtColor(cv2.absdiff(enhanced, raw), cv2.COLOR_BGR2GRAY)
+            # Amplify delta so cleared fog regions stand out unmistakably
+            diff_amp = np.clip(diff_gray.astype(np.float32) * 3.0, 0, 255).astype(np.uint8)
+            out = cv2.applyColorMap(diff_amp, cv2.COLORMAP_INFERNO)
+        else:
+            out = enhanced
+        ok, buf = cv2.imencode(".jpg", out, [int(cv2.IMWRITE_JPEG_QUALITY), jpeg_quality])
+        return buf.tobytes() if ok and buf is not None else None
+
+    def get_preview_metrics(self) -> Dict[str, Any]:
+        """Computes quantitative before vs. after fog-clearance clarity metrics."""
+        raw, enhanced = self._get_preview_pair()
+        if raw is None or enhanced is None:
+            return {"available": False}
+        g_raw = cv2.cvtColor(raw, cv2.COLOR_BGR2GRAY)
+        g_enh = cv2.cvtColor(enhanced, cv2.COLOR_BGR2GRAY)
+
+        c_raw = float(np.std(g_raw))
+        c_enh = float(np.std(g_enh))
+        c_gain = ((c_enh - c_raw) / max(c_raw, 1e-6)) * 100.0
+
+        s_raw = float(cv2.Laplacian(g_raw, cv2.CV_32F).var())
+        s_enh = float(cv2.Laplacian(g_enh, cv2.CV_32F).var())
+        s_gain = ((s_enh - s_raw) / max(s_raw, 1e-6)) * 100.0
+
+        mean_delta = float(np.mean(cv2.absdiff(g_enh, g_raw)))
+        return {
+            "available": True,
+            "contrast_before": round(c_raw, 1),
+            "contrast_after": round(c_enh, 1),
+            "contrast_gain_pct": round(c_gain, 1),
+            "sharpness_before": round(s_raw, 1),
+            "sharpness_after": round(s_enh, 1),
+            "sharpness_gain_pct": round(s_gain, 1),
+            "mean_pixel_delta": round(mean_delta, 1),
+        }
+
 
 class BackgroundVideoWorker:
     """Dedicated background worker that reads video frames, manages bounded buffer,
@@ -293,6 +419,58 @@ class BackgroundVideoWorker:
         self._source_switch_requested = False
         self._new_source: Optional[str] = None
         self._cap: Optional[cv2.VideoCapture] = None
+        self._is_camera = self._is_camera_source(self.video_source)
+        self.live_fog_level: str = "none"  # "none", "light", "medium", "dense"
+
+    @staticmethod
+    def _is_camera_source(source: str) -> bool:
+        return str(source).lower().startswith("camera:")
+
+    @staticmethod
+    def _open_capture(source: str) -> cv2.VideoCapture:
+        if BackgroundVideoWorker._is_camera_source(source):
+            try:
+                cam_index = int(str(source).split(":", 1)[1])
+            except (ValueError, IndexError):
+                cam_index = 0
+            cap = cv2.VideoCapture(cam_index, cv2.CAP_DSHOW)
+            if not cap.isOpened():
+                cap.release()
+                cap = cv2.VideoCapture(cam_index)
+            return cap
+        return cv2.VideoCapture(str(source))
+
+    @staticmethod
+    def _apply_synthetic_fog(frame: np.ndarray, level: str) -> np.ndarray:
+        """Applies realistic atmospheric fog simulation (little / medium / dense) for live camera testing."""
+        params = {
+            "light": (0.38, 222.0, 0),
+            "medium": (0.85, 228.0, 3),
+            "dense": (1.50, 235.0, 7),
+        }
+        if level not in params:
+            return frame
+        beta, atm_val, blur_k = params[level]
+        h, w = frame.shape[:2]
+
+        # Build smooth depth-like gradient (stronger fog toward upper/distant half of frame)
+        y_grad = np.linspace(1.0, 0.35, h, dtype=np.float32)[:, None]
+        depth_map = np.broadcast_to(y_grad, (h, w))
+        transmission = np.exp(-beta * depth_map)[:, :, None]
+
+        src = cv2.GaussianBlur(frame, (blur_k, blur_k), 0) if blur_k > 0 else frame
+        fogged = src.astype(np.float32) * transmission + atm_val * (1.0 - transmission)
+        return np.clip(fogged, 0, 255).astype(np.uint8)
+
+    def set_live_fog(self, level: str) -> str:
+        """Sets the simulated fog intensity for live camera input."""
+        clean = str(level).strip().lower()
+        if clean not in ("none", "light", "medium", "dense"):
+            clean = "none"
+        with self._lock:
+            self.live_fog_level = clean
+        logger.info("Live camera fog level set to: %s", clean)
+        return clean
 
     def start(self) -> None:
         """Starts the worker thread."""
@@ -321,6 +499,8 @@ class BackgroundVideoWorker:
         with self._lock:
             self._new_source = str(new_source)
             self._source_switch_requested = True
+            if not self._is_camera_source(self._new_source):
+                self.live_fog_level = "none"
         logger.info("Source switch requested to: %s", new_source)
 
     def get_latest_data(self) -> Tuple[Optional[bytes], Dict[str, Any]]:
@@ -330,7 +510,7 @@ class BackgroundVideoWorker:
 
     def _run_loop(self) -> None:
         """Main worker loop."""
-        self._cap = cv2.VideoCapture(self.video_source)
+        self._cap = self._open_capture(self.video_source)
         self._frame_id = 0
 
         while self._running:
@@ -342,10 +522,13 @@ class BackgroundVideoWorker:
                     if self._cap is not None:
                         self._cap.release()
                     self.video_source = self._new_source
-                    self._cap = cv2.VideoCapture(self.video_source)
+                    self._is_camera = self._is_camera_source(self.video_source)
+                    self._cap = self._open_capture(self.video_source)
                     self._frame_id = 0
                     self._source_switch_requested = False
-                    logger.info("Active video capture switched to: %s", self.video_source)
+                    logger.info("Active video capture switched to: %s (camera=%s)", self.video_source, self._is_camera)
+                fog_level = self.live_fog_level
+                is_cam = self._is_camera
 
             if self._cap is None or not self._cap.isOpened():
                 with self._lock:
@@ -358,6 +541,9 @@ class BackgroundVideoWorker:
 
             ret, frame = self._cap.read()
             if not ret or frame is None:
+                if is_cam:
+                    time.sleep(0.02)
+                    continue
                 # Loop video seamlessly at end-of-stream
                 total_frames = int(self._cap.get(cv2.CAP_PROP_FRAME_COUNT))
                 if total_frames > 0:
@@ -370,6 +556,10 @@ class BackgroundVideoWorker:
                         self._latest_telemetry["system_status"] = "STREAM END"
                     time.sleep(0.05)
                     continue
+
+            # Apply live synthetic fog simulation when camera mode is active
+            if is_cam and fog_level != "none":
+                frame = self._apply_synthetic_fog(frame, fog_level)
 
             self._frame_id += 1
 
@@ -396,15 +586,6 @@ class BackgroundVideoWorker:
 
                 if getattr(self.adapter, "incident_recorder", None) is not None:
                     self.adapter.incident_recorder.add_frame(display_frame)
-
-                # Feed road condition intelligence every 5 frames for efficiency
-                if getattr(self.adapter, "road_intelligence", None) is not None and self._frame_id % 5 == 0:
-                    vehicle_boxes = [v["bbox"] for v in telemetry.get("vehicles", [])]
-                    self.adapter.road_intelligence.analyze_road_frame(
-                        frame,
-                        source_vehicle_id="MINE-TRUCK-001",
-                        existing_vehicle_boxes=vehicle_boxes
-                    )
 
                 # Automated Incident Triggers: trigger only on genuinely high or critical risks
                 if getattr(self.adapter, "incident_recorder", None) is not None:
