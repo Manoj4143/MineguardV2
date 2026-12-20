@@ -1,0 +1,532 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MineGuard AI — Mine Vehicle Safety &amp; Road Clearance Dashboard</title>
+  <link rel="stylesheet" href="/static/css/dashboard.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Navigation Bar -->
+    <header class="app-header">
+      <div class="header-inner">
+        <a href="#overview" class="brand" id="brand-link">
+          <span class="brand-icon" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+            </svg>
+          </span>
+          <span>MineGuard AI</span>
+        </a>
+
+        <button type="button" class="mobile-menu-btn" id="mobile-menu-btn" aria-label="Toggle navigation menu" aria-expanded="false">
+          Menu
+        </button>
+
+        <nav class="nav-pills" id="main-nav" aria-label="Dashboard sections">
+          <button type="button" class="nav-pill active" data-view="overview">Overview</button>
+          <button type="button" class="nav-pill" data-view="live">Live Monitor</button>
+          <button type="button" class="nav-pill" data-view="incidents">Incidents</button>
+          <button type="button" class="nav-pill" data-view="fleet">Fleet</button>
+          <button type="button" class="nav-pill" data-view="telemetry">Telemetry</button>
+        </nav>
+
+        <div class="header-status" role="status" aria-live="polite">
+          <span class="status-dot" id="header-dot"></span>
+          <span id="pipeline-status">Connecting...</span>
+        </div>
+      </div>
+    </header>
+
+    <main class="main-content">
+      <!-- Non-blocking Connection / Stale Notice -->
+      <div class="banner-notice" id="connection-banner" role="alert">
+        <span id="connection-banner-text">Telemetry connection delayed. Waiting for backend response...</span>
+        <button type="button" class="btn btn-sm" id="retry-telemetry-btn">Retry</button>
+      </div>
+
+      <!-- Page Heading & Source Controls -->
+      <section class="page-heading">
+        <div>
+          <h1 class="page-title" id="page-title">MineGuard Overview</h1>
+          <p class="page-subtitle" id="page-subtitle">Real-time mine vehicle visibility and safety monitoring</p>
+        </div>
+
+        <div class="source-controls">
+          <div class="control-group">
+            <label for="source-select" class="control-label">Source</label>
+            <select id="source-select" class="ui-select">
+              <optgroup label="Real Mining Testing (Group B)">
+                <option value="real_fog_user" selected>Real Mining: Foggy Haul Road (video_fog.mp4)</option>
+                <option value="real_mine_truck">Real Mining: Main Haul Truck Road</option>
+                <option value="real_clear_clean">Real Mining: Clear Haul Road (GT Baseline)</option>
+                <option value="real_light_fog">Real Mining: Light Fog Road (beta=0.35)</option>
+                <option value="real_medium_fog">Real Mining: Medium Fog Road (beta=0.75)</option>
+                <option value="real_dense_fog">Real Mining: Dense Fog Road (beta=1.30)</option>
+                <option value="real_quarry">Real Mining: Dusty Quarry Haul Truck</option>
+                <option value="real_night">Real Mining: Night Haul Road (Headlights Active)</option>
+              </optgroup>
+              <optgroup label="Synthetic Testing (Group A)">
+                <option value="synthetic_clear">Synthetic: Clear Ground Road</option>
+                <option value="synthetic_light_fog">Synthetic: Light Fog Simulation</option>
+                <option value="synthetic_dense_fog">Synthetic: Dense Fog Simulation</option>
+                <option value="synthetic_night">Synthetic: Night Pit Road</option>
+                <option value="synthetic_sample">Synthetic: Sample Pit Test Pattern</option>
+              </optgroup>
+            </select>
+          </div>
+
+          <button type="button" class="btn" id="upload-trigger-btn">+ Upload MP4</button>
+          <input type="file" id="video-upload" accept="video/mp4,video/*" style="display: none;">
+
+          <button type="button" class="btn" id="live-camera-btn">
+            <span id="live-cam-label">Live Camera</span>
+          </button>
+
+          <div class="control-group">
+            <label for="engine-select" class="control-label">Engine</label>
+            <select id="engine-select" class="ui-select">
+              <option value="UnifiedMineGuardPerception" selected>Unified DepthTrack</option>
+              <option value="MineGuardIntegratedSystem">Fallback Baseline</option>
+            </select>
+          </div>
+        </div>
+      </section>
+
+      <!-- Four Summary Cards -->
+      <section class="summary-grid" data-view-section="overview telemetry">
+        <article class="metric-card">
+          <div class="metric-card-top">
+            <span class="metric-label">System Status</span>
+            <span class="badge" id="engine-status-badge">Loading</span>
+          </div>
+          <div class="metric-value" id="card-system-status">CONNECTING</div>
+          <div class="metric-meta">
+            <span id="card-last-update">Last update: N/A</span>
+          </div>
+        </article>
+
+        <article class="metric-card">
+          <div class="metric-card-top">
+            <span class="metric-label">Vehicle Detection</span>
+            <span class="badge badge-info">Tracked</span>
+          </div>
+          <div class="metric-value" id="metric-obstacles-count">N/A</div>
+          <div class="metric-meta">
+            <span id="card-frame-meta">Frame: N/A</span>
+          </div>
+        </article>
+
+        <article class="metric-card">
+          <div class="metric-card-top">
+            <span class="metric-label">Visibility Condition</span>
+            <span class="badge" id="card-mode-badge">N/A</span>
+          </div>
+          <div class="metric-value" id="metric-fog">N/A</div>
+          <div class="metric-meta">
+            <span id="upload-status">Ready</span>
+          </div>
+        </article>
+
+        <article class="metric-card">
+          <div class="metric-card-top">
+            <span class="metric-label">Safety Alerts</span>
+            <span class="badge" id="card-risk-badge">UNKNOWN</span>
+          </div>
+          <div class="metric-value" id="metric-road-status">Checking...</div>
+          <div class="metric-meta">
+            <span id="card-alert-meta">Awaiting telemetry</span>
+          </div>
+        </article>
+      </section>
+
+      <!-- Main Live Monitor & Safety Status -->
+      <section class="monitor-grid" data-view-section="overview live">
+        <!-- Live Camera Panel -->
+        <article class="panel" id="live-camera-panel">
+          <div class="panel-header">
+            <div class="panel-title-group">
+              <h2 class="panel-title">
+                Live Camera
+                <span class="badge badge-lime" id="stream-status-badge">CONNECTING</span>
+              </h2>
+              <p class="panel-subtitle" id="active-source-label">Real Mining: Foggy Haul Road (video_fog.mp4)</p>
+            </div>
+            <div class="panel-actions">
+              <button type="button" class="btn btn-sm" id="reconnect-stream-btn">Reconnect</button>
+              <button type="button" class="btn btn-sm" id="fullscreen-btn" aria-label="Toggle fullscreen video">Fullscreen</button>
+              <button type="button" class="btn btn-sm btn-primary" id="open-diff-btn">Compare Preview</button>
+            </div>
+          </div>
+
+          <!-- Compact Road Clearance Banner -->
+          <div class="clearance-strip" id="road-clearance-bar" role="status" aria-live="polite">
+            <div class="clearance-strip-left">
+              <span class="badge badge-lime" id="road-status-tag">CHECKING</span>
+              <span class="clearance-detail" id="road-banner-text">Connecting to MineGuard perception stream...</span>
+            </div>
+            <span class="clearance-fps" id="banner-fps">FPS: N/A</span>
+          </div>
+
+          <!-- Live Camera Fog Simulation Bar (shown when live camera is active) -->
+          <div class="fog-bar" id="live-fog-controls">
+            <span class="control-label">Live Camera Fog Simulation:</span>
+            <div class="pill-group" role="group" aria-label="Fog simulation level">
+              <button type="button" class="mode-pill fog-btn active" data-fog="none">Clear</button>
+              <button type="button" class="mode-pill fog-btn" data-fog="light">Little</button>
+              <button type="button" class="mode-pill fog-btn" data-fog="medium">Medium</button>
+              <button type="button" class="mode-pill fog-btn" data-fog="dense">Dense</button>
+            </div>
+          </div>
+
+          <!-- MJPEG Stream Stage -->
+          <div class="video-stage" id="video-stage">
+            <img id="stream-img" src="/stream.mjpg" alt="MineGuard AI Live Vision and 3D Bird's-Eye View stream">
+            <div class="video-overlay-state" id="stream-overlay">
+              <strong id="stream-overlay-title">Connecting to video stream...</strong>
+              <span id="stream-overlay-sub">Waiting for frames from /stream.mjpg</span>
+              <button type="button" class="btn btn-sm btn-primary" id="overlay-reconnect-btn">Reconnect Stream</button>
+            </div>
+          </div>
+        </article>
+
+        <!-- Safety Status Panel -->
+        <article class="panel">
+          <div class="panel-header">
+            <div class="panel-title-group">
+              <h2 class="panel-title">Safety Status</h2>
+              <p class="panel-subtitle">Real-time four-tier risk output from perception engine</p>
+            </div>
+            <span class="badge" id="safety-panel-badge">N/A</span>
+          </div>
+
+          <div class="safety-highlight" id="safety-highlight">
+            <div class="safety-highlight-top">
+              <span class="metric-label">Highest Active Object Risk</span>
+              <span class="badge" id="safety-object-label">No Active Target</span>
+            </div>
+            <div class="safety-kv-grid">
+              <div class="kv-box">
+                <div class="kv-label">Distance</div>
+                <div class="kv-value" id="safety-distance">N/A</div>
+              </div>
+              <div class="kv-box">
+                <div class="kv-label">Time to Collision</div>
+                <div class="kv-value" id="safety-ttc">N/A</div>
+              </div>
+              <div class="kv-box">
+                <div class="kv-label">Speed</div>
+                <div class="kv-value" id="safety-speed">N/A</div>
+              </div>
+              <div class="kv-box">
+                <div class="kv-label">Track ID</div>
+                <div class="kv-value" id="safety-track-id">N/A</div>
+              </div>
+            </div>
+            <div class="safety-reason" id="safety-reason">Awaiting live perception telemetry.</div>
+          </div>
+
+          <div>
+            <div class="panel-title" style="font-size: 14px; margin-bottom: 8px;">Tracked Vehicles &amp; Obstacles</div>
+            <div class="table-wrap">
+              <table class="ui-table">
+                <thead>
+                  <tr>
+                    <th>Object / ID</th>
+                    <th>Distance</th>
+                    <th>Speed</th>
+                    <th>TTC</th>
+                    <th>Risk State</th>
+                  </tr>
+                </thead>
+                <tbody id="vehicle-tbody">
+                  <tr><td colspan="5" class="empty-cell">Connecting to telemetry feed...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </article>
+      </section>
+
+      <!-- Visibility Enhancement & Recent Incidents -->
+      <section class="secondary-grid" data-view-section="overview live incidents">
+        <!-- Visibility Enhancement Panel -->
+        <article class="panel" data-view-section="overview live">
+          <div class="panel-header">
+            <div class="panel-title-group">
+              <h2 class="panel-title">Visibility Enhancement</h2>
+              <p class="panel-subtitle">Backend preview comparison (Raw vs Enhanced vs Difference)</p>
+            </div>
+            <span class="badge badge-info" id="enh-mode-badge">N/A</span>
+          </div>
+
+          <div class="pill-group" role="tablist" aria-label="Enhancement preview mode">
+            <button type="button" class="mode-pill active" data-preview-mode="enhanced">Enhanced</button>
+            <button type="button" class="mode-pill" data-preview-mode="raw">Original Raw</button>
+            <button type="button" class="mode-pill" data-preview-mode="diff">Difference Heatmap</button>
+            <button type="button" class="btn btn-sm" id="enh-refresh-btn" style="margin-left: auto;">Refresh</button>
+          </div>
+
+          <div class="preview-box">
+            <img id="inline-preview-img" src="" alt="Visibility enhancement preview">
+            <div class="video-overlay-state visible" id="inline-preview-empty">
+              <span>Preview loads when frames are available.</span>
+              <button type="button" class="btn btn-sm" id="inline-load-preview-btn">Load Preview</button>
+            </div>
+          </div>
+
+          <div class="preview-metrics-row">
+            <div class="mini-stat">
+              <div class="mini-stat-label">Contrast Gain</div>
+              <div class="mini-stat-val" id="enh-contrast-val">N/A</div>
+            </div>
+            <div class="mini-stat">
+              <div class="mini-stat-label">Sharpness Gain</div>
+              <div class="mini-stat-val" id="enh-sharpness-val">N/A</div>
+            </div>
+            <div class="mini-stat">
+              <div class="mini-stat-label">Mean Pixel Delta</div>
+              <div class="mini-stat-val" id="enh-delta-val">N/A</div>
+            </div>
+          </div>
+        </article>
+
+        <!-- Recent Incidents Panel -->
+        <article class="panel" id="section-incident-recorder" data-view-section="overview incidents">
+          <div class="panel-header">
+            <div class="panel-title-group">
+              <h2 class="panel-title">Recent Incidents</h2>
+              <p class="panel-subtitle" id="recorder-disk-status">Automated evidence vault (data/incidents)</p>
+            </div>
+            <div class="panel-actions">
+              <button type="button" class="btn btn-sm btn-danger" id="reset-incidents-btn">Reset History</button>
+            </div>
+          </div>
+
+          <div class="incident-stats-row">
+            <div class="mini-stat">
+              <div class="mini-stat-label">Total</div>
+              <div class="mini-stat-val" id="inc-total-count">0</div>
+            </div>
+            <div class="mini-stat">
+              <div class="mini-stat-label">Critical</div>
+              <div class="mini-stat-val" id="inc-critical-count" style="color: var(--status-critical);">0</div>
+            </div>
+            <div class="mini-stat">
+              <div class="mini-stat-label">Near-Miss</div>
+              <div class="mini-stat-val" id="inc-near-miss-count" style="color: var(--status-warning);">0</div>
+            </div>
+            <div class="mini-stat">
+              <div class="mini-stat-label">Hazards</div>
+              <div class="mini-stat-val" id="inc-hazard-count">0</div>
+            </div>
+            <div class="mini-stat">
+              <div class="mini-stat-label">Today</div>
+              <div class="mini-stat-val" id="inc-today-count" style="color: var(--status-info);">0</div>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table class="ui-table">
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Risk</th>
+                  <th>Vehicle</th>
+                  <th>Event</th>
+                  <th>TTC / Dist</th>
+                  <th>Evidence</th>
+                </tr>
+              </thead>
+              <tbody id="incidents-tbody">
+                <tr><td colspan="6" class="empty-cell">No incident events recorded.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </article>
+      </section>
+
+      <!-- Fleet Coordination Panel (Real /api/fleet/* endpoints) -->
+      <section class="panel" id="section-fleet" data-view-section="overview fleet">
+        <div class="panel-header">
+          <div class="panel-title-group">
+            <h2 class="panel-title">Fleet Coordination</h2>
+            <p class="panel-subtitle">Live vehicle registry, proximity alerts &amp; shared road hazards from /api/fleet/*</p>
+          </div>
+          <span class="badge" id="fleet-status-badge">Loading</span>
+        </div>
+
+        <div class="fleet-summary-grid">
+          <div class="mini-stat">
+            <div class="mini-stat-label">Registered Vehicles</div>
+            <div class="mini-stat-val" id="fleet-total-vehicles">N/A</div>
+          </div>
+          <div class="mini-stat">
+            <div class="mini-stat-label">Active / Online</div>
+            <div class="mini-stat-val" id="fleet-online-vehicles">N/A</div>
+          </div>
+          <div class="mini-stat">
+            <div class="mini-stat-label">Proximity Alerts</div>
+            <div class="mini-stat-val" id="fleet-active-alerts">N/A</div>
+          </div>
+          <div class="mini-stat">
+            <div class="mini-stat-label">Shared Hazards</div>
+            <div class="mini-stat-val" id="fleet-shared-hazards">N/A</div>
+          </div>
+        </div>
+
+        <div class="fleet-split">
+          <div class="table-wrap">
+            <table class="ui-table">
+              <thead>
+                <tr>
+                  <th>Vehicle</th>
+                  <th>Type</th>
+                  <th>Status</th>
+                  <th>Speed</th>
+                  <th>Source</th>
+                </tr>
+              </thead>
+              <tbody id="fleet-vehicles-tbody">
+                <tr><td colspan="5" class="empty-cell">Loading fleet registry...</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="table-wrap">
+            <table class="ui-table">
+              <thead>
+                <tr>
+                  <th>Alert / Hazard</th>
+                  <th>Severity</th>
+                  <th>Details</th>
+                </tr>
+              </thead>
+              <tbody id="fleet-alerts-tbody">
+                <tr><td colspan="3" class="empty-cell">No active fleet alerts.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Telemetry / System Activity Panel -->
+      <section class="panel" id="section-telemetry" data-view-section="overview telemetry">
+        <div class="panel-header">
+          <div class="panel-title-group">
+            <h2 class="panel-title">Telemetry &amp; System Activity</h2>
+            <p class="panel-subtitle">Direct runtime measurements reported by the backend perception worker</p>
+          </div>
+          <span class="badge" id="telemetry-freshness-badge">CONNECTING</span>
+        </div>
+
+        <div class="telemetry-grid">
+          <div class="mini-stat">
+            <div class="mini-stat-label">Processing FPS</div>
+            <div class="mini-stat-val" id="telem-fps">N/A</div>
+          </div>
+          <div class="mini-stat">
+            <div class="mini-stat-label">Pipeline Latency</div>
+            <div class="mini-stat-val" id="metric-latency">N/A</div>
+          </div>
+          <div class="mini-stat">
+            <div class="mini-stat-label">Pipeline Mode</div>
+            <div class="mini-stat-val" id="metric-mode">N/A</div>
+          </div>
+          <div class="mini-stat">
+            <div class="mini-stat-label">Worker Frame ID</div>
+            <div class="mini-stat-val" id="metric-frame-id">N/A</div>
+          </div>
+          <div class="mini-stat">
+            <div class="mini-stat-label">Active Engine</div>
+            <div class="mini-stat-val" id="telem-engine">N/A</div>
+          </div>
+          <div class="mini-stat">
+            <div class="mini-stat-label">Fog / Atmosphere</div>
+            <div class="mini-stat-val" id="telem-fog">N/A</div>
+          </div>
+          <div class="mini-stat">
+            <div class="mini-stat-label">Road Status</div>
+            <div class="mini-stat-val" id="telem-road">N/A</div>
+          </div>
+          <div class="mini-stat">
+            <div class="mini-stat-label">Last Update</div>
+            <div class="mini-stat-val" id="telem-updated">N/A</div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Before / After Difference Preview Modal -->
+  <div class="modal-overlay" id="diff-preview-modal" role="dialog" aria-modal="true" aria-labelledby="diff-modal-title">
+    <div class="modal-content">
+      <div class="panel-header">
+        <div class="panel-title-group">
+          <h3 class="panel-title" id="diff-modal-title">
+            Enhancement Comparison Preview
+            <span class="badge badge-lime" id="diff-mode-badge">DCP + CLAHE</span>
+          </h3>
+          <p class="panel-subtitle">Refreshes live while open using /api/preview/*</p>
+        </div>
+        <button type="button" class="btn btn-sm" id="close-diff-btn">Close</button>
+      </div>
+
+      <div class="preview-metrics-row">
+        <div class="mini-stat">
+          <div class="mini-stat-label">Contrast (RMS) Gain</div>
+          <div class="mini-stat-val" id="diff-contrast-stat">N/A</div>
+        </div>
+        <div class="mini-stat">
+          <div class="mini-stat-label">Edge Sharpness Gain</div>
+          <div class="mini-stat-val" id="diff-sharpness-stat">N/A</div>
+        </div>
+        <div class="mini-stat">
+          <div class="mini-stat-label">Mean Pixel Delta</div>
+          <div class="mini-stat-val" id="diff-delta-stat">N/A</div>
+        </div>
+      </div>
+
+      <div class="modal-triple-grid">
+        <div>
+          <div class="control-label" style="margin-bottom: 6px;">BEFORE — Original Raw Frame</div>
+          <div class="modal-img-wrap">
+            <img id="diff-raw-img" src="" alt="Original raw frame">
+          </div>
+        </div>
+        <div>
+          <div class="control-label" style="margin-bottom: 6px; color: var(--accent-lime);">AFTER — Enhanced Frame</div>
+          <div class="modal-img-wrap">
+            <img id="diff-enhanced-img" src="" alt="Enhanced fog-cleared frame">
+          </div>
+        </div>
+        <div>
+          <div class="control-label" style="margin-bottom: 6px; color: var(--status-warning);">DIFFERENCE HEATMAP (3x)</div>
+          <div class="modal-img-wrap">
+            <img id="diff-heatmap-img" src="" alt="Difference heatmap">
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-meta" id="diff-preview-meta">Brighter areas indicate stronger haze removal and edge recovery.</div>
+    </div>
+  </div>
+
+  <!-- Incident Snapshot Modal -->
+  <div class="modal-overlay" id="snapshot-modal" role="dialog" aria-modal="true" aria-labelledby="snapshot-modal-title">
+    <div class="modal-content narrow">
+      <div class="panel-header">
+        <h3 class="panel-title" id="snapshot-modal-title">Incident Snapshot Review</h3>
+        <button type="button" class="btn btn-sm" id="close-snapshot-btn">Close</button>
+      </div>
+      <div class="modal-img-wrap" style="min-height: 360px;">
+        <img id="snapshot-modal-img" src="" alt="Incident evidence snapshot">
+      </div>
+      <div class="modal-meta" id="snapshot-modal-meta"></div>
+    </div>
+  </div>
+
+  <script src="/static/js/dashboard.js" defer></script>
+</body>
+</html>
